@@ -11,7 +11,8 @@ import database
 import technical_analysis
 import trading_simulator
 import alert_system
-from config import get_config, save_config, SUPPORTED_SYMBOLS, DEFAULT_SYMBOL, DEFAULT_FIAT
+import multi_crypto_monitor
+from config import get_config, save_config, SUPPORTED_SYMBOLS, PRIMARY_SYMBOLS, DEFAULT_SYMBOL, DEFAULT_FIAT, SPREAD_LOW_THRESHOLD, SPREAD_MEDIUM_THRESHOLD
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -37,6 +38,9 @@ if 'selected_symbol' not in st.session_state:
 
 if 'monitoring_active' not in st.session_state:
     st.session_state.monitoring_active = False
+
+if 'multi_crypto_monitor' not in st.session_state:
+    st.session_state.multi_crypto_monitor = multi_crypto_monitor.get_monitor_instance(st.session_state.config)
 
 if 'simulator' not in st.session_state:
     st.session_state.simulator = trading_simulator.TradingSimulator()
@@ -91,17 +95,23 @@ def format_percentage(value):
 # Sidebar
 st.sidebar.title("🎛️ Control Panel")
 
-# Symbol selection
-st.sidebar.subheader("💱 Cryptocurrency")
-selected_symbol = st.sidebar.selectbox(
-    "Select Symbol",
-    SUPPORTED_SYMBOLS,
-    index=SUPPORTED_SYMBOLS.index(st.session_state.selected_symbol)
-)
+# Multi-Crypto Monitor Status
+st.sidebar.subheader("📊 Multi-Crypto Monitor")
+monitor_stats = multi_crypto_monitor.get_monitoring_stats()
 
-if selected_symbol != st.session_state.selected_symbol:
-    st.session_state.selected_symbol = selected_symbol
-    st.rerun()
+if monitor_stats:
+    col1, col2 = st.sidebar.columns(2)
+    with col1:
+        st.metric("Cycles", monitor_stats['total_cycles'])
+        st.metric("Alerts", monitor_stats['alerts_triggered'])
+    with col2:
+        st.metric("Avg Time", f"{monitor_stats['avg_cycle_time']:.1f}s")
+        st.metric("Offers/Cycle", f"{monitor_stats['avg_offers_per_cycle']:.0f}")
+
+# Primary symbols monitoring
+st.sidebar.subheader("💱 Primary Monitoring")
+st.sidebar.write("**USDT** and **USDC** - Simultaneous Scanning")
+st.sidebar.write(f"🔄 Cycle every **{st.session_state.config['scan_interval']}** seconds")
 
 # Configuration panel
 st.sidebar.subheader("⚙️ Configuration")
@@ -118,10 +128,15 @@ with st.sidebar.expander("Trading Parameters", expanded=False):
     scan_interval = st.slider(
         "Scan Interval (seconds)",
         min_value=10,
-        max_value=300,
+        max_value=60,
         value=st.session_state.config['scan_interval'],
-        step=10
+        step=5
     )
+
+with st.sidebar.expander("Spread Classification", expanded=False):
+    st.write(f"🟢 **Low Spread**: < {SPREAD_LOW_THRESHOLD}% (Premium)")
+    st.write(f"🟡 **Medium Spread**: {SPREAD_LOW_THRESHOLD}%-{SPREAD_MEDIUM_THRESHOLD}%")
+    st.write(f"🔴 **High Spread**: > {SPREAD_MEDIUM_THRESHOLD}%")
 
 # Update configuration
 if st.sidebar.button("💾 Save Configuration"):
@@ -132,30 +147,166 @@ if st.sidebar.button("💾 Save Configuration"):
     save_config(st.session_state.config)
     st.sidebar.success("✅ Configuration saved!")
 
-# Monitoring controls
-st.sidebar.subheader("🔍 Monitoring")
-if st.sidebar.button("▶️ Start Monitoring" if not st.session_state.monitoring_active else "⏸️ Stop Monitoring"):
-    st.session_state.monitoring_active = not st.session_state.monitoring_active
-    if st.session_state.monitoring_active:
-        st.sidebar.success("🔍 Monitoring started!")
+# Advanced monitoring controls
+st.sidebar.subheader("🔍 Advanced Monitoring")
+
+if st.sidebar.button("🚀 Start Multi-Crypto Monitor" if not multi_crypto_monitor.is_monitoring_active() else "⏹️ Stop Multi-Crypto Monitor"):
+    if not multi_crypto_monitor.is_monitoring_active():
+        success = multi_crypto_monitor.start_monitoring(st.session_state.config)
+        if success:
+            st.sidebar.success("🚀 Multi-Crypto Monitor started!")
+            st.sidebar.info("Monitoring USDT & USDC simultaneously")
+        else:
+            st.sidebar.error("Failed to start monitor")
     else:
-        st.sidebar.info("⏸️ Monitoring stopped!")
+        multi_crypto_monitor.stop_monitoring()
+        st.sidebar.info("⏹️ Multi-Crypto Monitor stopped")
+
+# Active offers summary
+if multi_crypto_monitor.is_monitoring_active():
+    active_offers = st.session_state.multi_crypto_monitor.get_active_offers_summary()
+    if active_offers:
+        st.sidebar.subheader("📈 Active Offers")
+        for symbol, fiat, spread_cat, count in active_offers:
+            emoji = "🟢" if spread_cat == 'low' else "🟡" if spread_cat == 'medium' else "🔴"
+            st.sidebar.write(f"{emoji} {symbol}: {count} {spread_cat}")
+
+# Symbol selection (secondary)
+st.sidebar.subheader("📊 Individual Analysis")
+selected_symbol = st.sidebar.selectbox(
+    "Select Symbol for Details",
+    SUPPORTED_SYMBOLS,
+    index=SUPPORTED_SYMBOLS.index(st.session_state.selected_symbol)
+)
+
+if selected_symbol != st.session_state.selected_symbol:
+    st.session_state.selected_symbol = selected_symbol
+    st.rerun()
 
 # Main content
-st.title("💹 P2P Trading Platform")
-st.markdown(f"### Monitoring: **{st.session_state.selected_symbol}/{DEFAULT_FIAT}**")
+st.title("💹 P2P Trading Platform - Multi-Crypto Monitor")
 
-# Add info about reputation filter removal
-st.info("ℹ️ **Update:** Reputation filtering has been removed. All offers are now displayed regardless of merchant reputation to provide complete market visibility.")
+# Status indicator
+monitoring_status = multi_crypto_monitor.is_monitoring_active()
+if monitoring_status:
+    st.success("🟢 **Multi-Crypto Monitor Active** - Monitoring USDT & USDC simultaneously")
+else:
+    st.warning("🟡 **Multi-Crypto Monitor Inactive** - Click 'Start Multi-Crypto Monitor' in sidebar")
+
+# Add info about reputation filter removal and new system
+st.info("ℹ️ **System Updates:** Reputation filtering removed ✅ | Multi-crypto simultaneous monitoring ✅ | Spread classification: Low (<0.4%), Medium (0.4-0.8%), High (>0.8%)")
 
 # Tabs
-tab1, tab2 = st.tabs(["📊 Dashboard", "🚨 Alerts"])
+tab1, tab2, tab3, tab4 = st.tabs(["📊 Multi-Crypto Dashboard", "📈 Trends Analysis", "🚨 Alerts", "⚙️ System Stats"])
 
-# Tab 1: Dashboard
+# Tab 1: Multi-Crypto Dashboard
 with tab1:
-    st.header("📊 Real-Time Market Dashboard")
-
-    # Get current market data
+    st.header("📊 Multi-Cryptocurrency Real-Time Dashboard")
+    
+    # Primary cryptocurrencies overview
+    st.subheader("🎯 Primary Monitoring - USDT & USDC")
+    
+    col1, col2 = st.columns(2)
+    
+    # USDT Column
+    with col1:
+        st.markdown("### 💰 USDT/PEN")
+        usdt_data = get_market_data('USDT', DEFAULT_FIAT)
+        
+        if usdt_data:
+            # Classify spread and add emoji
+            spread_pct = usdt_data['spread_percentage']
+            if spread_pct < SPREAD_LOW_THRESHOLD:
+                spread_emoji = "🟢"
+                spread_label = "LOW"
+            elif spread_pct <= SPREAD_MEDIUM_THRESHOLD:
+                spread_emoji = "🟡"  
+                spread_label = "MEDIUM"
+            else:
+                spread_emoji = "🔴"
+                spread_label = "HIGH"
+            
+            # Metrics
+            col1a, col1b = st.columns(2)
+            with col1a:
+                st.metric("Buy Price", format_currency(usdt_data['best_buy_price']))
+                st.metric("Sell Price", format_currency(usdt_data['best_sell_price']))
+            with col1b:
+                st.metric(
+                    f"{spread_emoji} Spread ({spread_label})", 
+                    format_percentage(spread_pct),
+                    delta=f"{format_currency(usdt_data['spread'])}"
+                )
+                st.metric("Total Offers", f"{usdt_data['total_buy_offers']} / {usdt_data['total_sell_offers']}")
+            
+            # Duration stats for USDT
+            duration_stats = database.get_offer_duration_stats('USDT', DEFAULT_FIAT, 'low')
+            if duration_stats['total_offers'] > 0:
+                st.write(f"⏱️ **Low spread duration**: Avg {duration_stats['avg_duration']:.1f} min "
+                        f"({duration_stats['total_offers']} offers analyzed)")
+                
+        else:
+            st.error("❌ Unable to fetch USDT data")
+    
+    # USDC Column  
+    with col2:
+        st.markdown("### 💎 USDC/PEN")
+        usdc_data = get_market_data('USDC', DEFAULT_FIAT)
+        
+        if usdc_data:
+            # Classify spread and add emoji
+            spread_pct = usdc_data['spread_percentage']
+            if spread_pct < SPREAD_LOW_THRESHOLD:
+                spread_emoji = "🟢"
+                spread_label = "LOW"
+            elif spread_pct <= SPREAD_MEDIUM_THRESHOLD:
+                spread_emoji = "🟡"
+                spread_label = "MEDIUM"
+            else:
+                spread_emoji = "🔴"
+                spread_label = "HIGH"
+            
+            # Metrics
+            col2a, col2b = st.columns(2)
+            with col2a:
+                st.metric("Buy Price", format_currency(usdc_data['best_buy_price']))
+                st.metric("Sell Price", format_currency(usdc_data['best_sell_price']))
+            with col2b:
+                st.metric(
+                    f"{spread_emoji} Spread ({spread_label})", 
+                    format_percentage(spread_pct),
+                    delta=f"{format_currency(usdc_data['spread'])}"
+                )
+                st.metric("Total Offers", f"{usdc_data['total_buy_offers']} / {usdc_data['total_sell_offers']}")
+            
+            # Duration stats for USDC
+            duration_stats = database.get_offer_duration_stats('USDC', DEFAULT_FIAT, 'low')
+            if duration_stats['total_offers'] > 0:
+                st.write(f"⏱️ **Low spread duration**: Avg {duration_stats['avg_duration']:.1f} min "
+                        f"({duration_stats['total_offers']} offers analyzed)")
+                        
+        else:
+            st.error("❌ Unable to fetch USDC data")
+    
+    # Quick actions for both
+    st.subheader("🔗 Quick Actions")
+    col1, col2, col3, col4 = st.columns(4)
+    
+    with col1:
+        if usdt_data and st.button("🛒 USDT Buy Offer", key="usdt_buy"):
+            st.markdown(f"**[USDT Buy Offer]({usdt_data['best_buy_link']})**")
+    with col2:
+        if usdt_data and st.button("💰 USDT Sell Offer", key="usdt_sell"):
+            st.markdown(f"**[USDT Sell Offer]({usdt_data['best_sell_link']})**")
+    with col3:
+        if usdc_data and st.button("🛒 USDC Buy Offer", key="usdc_buy"):
+            st.markdown(f"**[USDC Buy Offer]({usdc_data['best_buy_link']})**")
+    with col4:
+        if usdc_data and st.button("💰 USDC Sell Offer", key="usdc_sell"):
+            st.markdown(f"**[USDC Sell Offer]({usdc_data['best_sell_link']})**")
+    
+    # Individual symbol details (existing functionality)
+    st.subheader(f"📋 Detailed View - {st.session_state.selected_symbol}/PEN")
     market_data = get_market_data(st.session_state.selected_symbol, DEFAULT_FIAT)
 
     if market_data:
@@ -241,7 +392,7 @@ with tab1:
                     })
 
                 if buy_offers_data:
-                    st.dataframe(pd.DataFrame(buy_offers_data), use_container_width=True)
+                    st.dataframe(pd.DataFrame(buy_offers_data), width='stretch')
 
             with col2:
                 st.write("**🔴 Best Sell Offers**")
@@ -257,7 +408,7 @@ with tab1:
                     })
 
                 if sell_offers_data:
-                    st.dataframe(pd.DataFrame(sell_offers_data), use_container_width=True)
+                    st.dataframe(pd.DataFrame(sell_offers_data), width='stretch')
 
     else:
         st.error("❌ Unable to fetch market data. Please check your connection and try again.")
@@ -267,8 +418,42 @@ with tab1:
         time.sleep(st.session_state.config['scan_interval'])
         st.rerun()
 
-# Tab 2: Alerts
+# Tab 2: Trends Analysis
 with tab2:
+    st.header("📈 Trends Analysis - Hourly Patterns")
+    
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        st.subheader("💰 USDT Trends")
+        usdt_trends = database.get_hourly_trends('USDT', DEFAULT_FIAT)
+        if not usdt_trends.empty:
+            st.write("**Hourly Average Spreads:**")
+            usdt_trends['hour'] = usdt_trends['hour'].astype(str) + ":00"
+            st.dataframe(usdt_trends[['hour', 'avg_spread', 'min_spread', 'low_spread_count']], width='stretch')
+            
+            # Find best hours
+            best_hours = usdt_trends.nsmallest(3, 'avg_spread')['hour'].tolist()
+            st.write(f"🕐 **Best Hours**: {', '.join(best_hours)}")
+        else:
+            st.info("No USDT trend data available yet. Data will appear after monitoring for some time.")
+    
+    with col2:
+        st.subheader("💎 USDC Trends")
+        usdc_trends = database.get_hourly_trends('USDC', DEFAULT_FIAT)
+        if not usdc_trends.empty:
+            st.write("**Hourly Average Spreads:**")
+            usdc_trends['hour'] = usdc_trends['hour'].astype(str) + ":00"
+            st.dataframe(usdc_trends[['hour', 'avg_spread', 'min_spread', 'low_spread_count']], width='stretch')
+            
+            # Find best hours
+            best_hours = usdc_trends.nsmallest(3, 'avg_spread')['hour'].tolist()
+            st.write(f"🕐 **Best Hours**: {', '.join(best_hours)}")
+        else:
+            st.info("No USDC trend data available yet. Data will appear after monitoring for some time.")
+
+# Tab 3: Alerts
+with tab3:
     st.header("🚨 Alert System")
     
     alert_summary = st.session_state.alert_system.get_alert_summary()
@@ -291,3 +476,86 @@ with tab2:
             st.write(f"{status} **{alert['type']}** - {alert['message']} (*{alert['timestamp'].strftime('%H:%M:%S')}*)")
     else:
         st.info("No alerts generated yet.")
+    
+    # Alert configuration
+    st.subheader("⚙️ Alert Configuration")
+    col1, col2 = st.columns(2)
+    with col1:
+        st.write("**Current Thresholds:**")
+        st.write(f"🟢 Low Spread Alert: < {SPREAD_LOW_THRESHOLD}%")
+        st.write(f"📊 Spread Alert: < {spread_threshold}%")
+    with col2:
+        st.write("**Alert Methods:**")
+        st.write("✅ Dashboard notifications")
+        st.write("⏳ Telegram alerts (coming soon)")
+
+# Tab 4: System Stats
+with tab4:
+    st.header("⚙️ System Statistics")
+    
+    # Monitor stats
+    monitor_stats = multi_crypto_monitor.get_monitoring_stats()
+    if monitor_stats:
+        col1, col2, col3, col4 = st.columns(4)
+        
+        with col1:
+            st.metric("Total Cycles", monitor_stats['total_cycles'])
+            st.metric("Monitoring Status", "🟢 Active" if monitor_stats['running'] else "🔴 Inactive")
+        
+        with col2:
+            st.metric("Avg Cycle Time", f"{monitor_stats['avg_cycle_time']:.1f}s")
+            st.metric("Uptime", f"{monitor_stats['uptime_minutes']:.0f} min")
+        
+        with col3:
+            st.metric("Total Offers", monitor_stats['total_offers_tracked'])
+            st.metric("Offers/Cycle", f"{monitor_stats['avg_offers_per_cycle']:.0f}")
+        
+        with col4:
+            st.metric("Alerts Triggered", monitor_stats['alerts_triggered'])
+            st.metric("Alert Rate", f"{(monitor_stats['alerts_triggered']/max(1,monitor_stats['total_cycles']))*100:.1f}%")
+    
+    # Database stats
+    st.subheader("💾 Database Statistics")
+    try:
+        import sqlite3
+        conn = sqlite3.connect('p2p_trading_platform.db')
+        cursor = conn.cursor()
+        
+        # Get table counts
+        cursor.execute("SELECT COUNT(*) FROM market_data_minute")
+        minute_records = cursor.fetchone()[0]
+        
+        cursor.execute("SELECT COUNT(*) FROM offer_tracking")
+        tracked_offers = cursor.fetchone()[0]
+        
+        cursor.execute("SELECT COUNT(*) FROM offer_tracking WHERE status = 'active'")
+        active_offers = cursor.fetchone()[0]
+        
+        conn.close()
+        
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("Minute Records", f"{minute_records:,}")
+        with col2:
+            st.metric("Offers Tracked", f"{tracked_offers:,}")
+        with col3:
+            st.metric("Currently Active", f"{active_offers:,}")
+            
+    except Exception as e:
+        st.error(f"Database stats unavailable: {e}")
+    
+    # Performance metrics
+    st.subheader("📊 Performance Metrics")
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        st.write("**System Configuration:**")
+        st.write(f"🔄 Scan Interval: {st.session_state.config['scan_interval']}s")
+        st.write(f"📄 Pages per Symbol: {st.session_state.config['max_pages']}")
+        st.write(f"📊 Rows per Page: {st.session_state.config['rows_per_page']}")
+    
+    with col2:
+        st.write("**Monitoring Scope:**")
+        st.write(f"💰 Primary Symbols: {', '.join(PRIMARY_SYMBOLS)}")
+        st.write(f"🌍 Fiat Currency: {DEFAULT_FIAT}")
+        st.write(f"📊 Total Symbols Available: {len(SUPPORTED_SYMBOLS)}")
