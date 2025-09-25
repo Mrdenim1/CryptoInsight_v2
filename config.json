@@ -1,0 +1,14 @@
+{
+  "spread_threshold": 0.1,
+  "scan_interval": 30,
+  "rows_per_page": 20,
+  "max_pages": 5,
+  "page_delay": 1.0,
+  "technical_indicators": {
+    "rsi_period": 14,
+    "ma_short_period": 7,
+    "ma_long_period": 25,
+    "confidence_threshold": 70,
+    "volatility_period": 20
+  }
+}
